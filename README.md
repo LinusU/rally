@@ -124,7 +124,7 @@ working, so a slow agent does not lose its task to a timeout nobody acted on.
 | `reviewing` | Claimed by an agent for review. |
 | `approved` | Reviewed, CI green, waiting in the landing queue (`landingMode: queue`). |
 | `landing` | Being landed by Rally: rebased by the lander, waiting for CI, then fast-forwarded. |
-| `done` | Merged: `main` was fast-forwarded to `mergedSha`. |
+| `done` | Merged: `main` was fast-forwarded to `mergedSha`, or the owner recorded that `main` already holds it. |
 | `blocked` | Needs a human. Not handed out until the owner changes the status. |
 | `cancelled` | Not needed. Counts as finished for dependencies. |
 
@@ -151,7 +151,7 @@ Owner only:
 
 | Tool | Purpose |
 | --- | --- |
-| `update_tasks` | Edit, reprioritise, replace dependencies, unblock, re-queue or cancel. |
+| `update_tasks` | Edit, reprioritise, replace dependencies, unblock, re-queue, cancel, or mark done at a commit already on `main` (`mergedSha`). |
 | `list_projects`, `create_project`, `update_project` | Repositories and their settings; `paused` stops handing out work. |
 
 Responses are compact JSON, returned both as text and as `structuredContent`.

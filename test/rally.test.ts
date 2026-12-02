@@ -604,6 +604,65 @@ describe("work loop", () => {
 		).toContain("no longer valid");
 	});
 
+	it("lets the owner mark a task done at a commit already on main", async () => {
+		const p = await createProject("on-main");
+		const gh = new FakeGitHub(p.repo);
+		gh.install();
+		const { created } = await callTool(
+			"create_tasks",
+			{
+				project: "on-main",
+				tasks: [
+					{ key: "a", title: "Landed" },
+					{ title: "Next", dependsOn: ["a"] },
+				],
+			},
+			OWNER_TOKEN,
+		);
+		const [landed, next] = created;
+		const onMain = gh.commit(gh.branches.get("main") as string);
+		gh.branches.set("main", onMain);
+		const elsewhere = gh.commit(onMain);
+
+		expect(
+			await callToolExpectingError(
+				"update_tasks",
+				{ updates: [{ taskId: landed.id, status: "done" }] },
+				OWNER_TOKEN,
+			),
+		).toContain("needs `mergedSha`");
+		expect(
+			await callToolExpectingError(
+				"update_tasks",
+				{ updates: [{ taskId: landed.id, status: "done", mergedSha: elsewhere }] },
+				OWNER_TOKEN,
+			),
+		).toContain("is not on main");
+		expect(
+			await callToolExpectingError(
+				"update_tasks",
+				{ updates: [{ taskId: landed.id, mergedSha: onMain }] },
+				OWNER_TOKEN,
+			),
+		).toContain("goes with status 'done'");
+
+		const { updated } = await callTool(
+			"update_tasks",
+			{ updates: [{ taskId: landed.id, status: "done", mergedSha: onMain }] },
+			OWNER_TOKEN,
+		);
+		expect(updated[0].status).toBe("done");
+		const work = await callTool("request_work", {}, p.agentA);
+		expect(work.task.id).toBe(next.id);
+		expect(
+			await callToolExpectingError(
+				"update_tasks",
+				{ updates: [{ taskId: landed.id, status: "todo" }] },
+				OWNER_TOKEN,
+			),
+		).toContain("is done");
+	});
+
 	it("stops handing out work while the project is paused", async () => {
 		const p = await createProject("paused");
 		await callTool("create_tasks", { tasks: [{ title: "Later" }] }, p.agentA);

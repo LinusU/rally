@@ -8,6 +8,7 @@ import {
 	DEPS_SATISFIED,
 	expireStaleClaims,
 	loadTask,
+	projectById,
 	queryEvents,
 	resolveProject,
 	TASK_BRIEF_SELECT,
@@ -27,6 +28,7 @@ import {
 	newTaskSchema,
 	ok,
 	projectArg,
+	shaSchema,
 	type ToolContext,
 	ToolError,
 	taskBriefOutput,
@@ -322,7 +324,7 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
 	);
 }
 
-const settableStatus = z.enum(["todo", "paused", "needs_review", "blocked", "cancelled"]);
+const settableStatus = z.enum(["todo", "paused", "needs_review", "blocked", "cancelled", "done"]);
 
 /** Owner-only: change existing tasks. */
 export function registerTaskAdminTools(server: McpServer, ctx: ToolContext): void {
@@ -353,6 +355,9 @@ export function registerTaskAdminTools(server: McpServer, ctx: ToolContext): voi
 								.optional()
 								.describe("Why, when setting status 'blocked'"),
 							allowProtectedChanges: z.boolean().optional(),
+							mergedSha: shaSchema
+								.optional()
+								.describe("With status 'done': the commit on main that holds the task's work"),
 						}),
 					)
 					.min(1)
@@ -389,6 +394,21 @@ export function registerTaskAdminTools(server: McpServer, ctx: ToolContext): voi
 						);
 					if (u.status === "needs_review" && !task.branch)
 						throw new ToolError(`#${task.id} has no branch to review.`);
+					if (u.status === "done") {
+						if (!u.mergedSha)
+							throw new ToolError(
+								`#${task.id}: status 'done' needs \`mergedSha\`, the commit on main that holds the work. Nothing was changed.`,
+							);
+						const project = await projectById(ctx, task.project_id);
+						const cmp = await ctx.github.compare(project.repo, project.main_branch, u.mergedSha);
+						// "identical"/"behind": main already contains the commit.
+						if (cmp.status !== "identical" && cmp.status !== "behind")
+							throw new ToolError(
+								`#${task.id}: ${u.mergedSha.slice(0, 10)} is not on ${project.main_branch}. Nothing was changed.`,
+							);
+						fields.merged_sha = u.mergedSha;
+						fields.done_at = ts;
+					}
 					fields.status = u.status;
 					fields.claim_id = null;
 					fields.lease_expires_at = null;
@@ -397,6 +417,10 @@ export function registerTaskAdminTools(server: McpServer, ctx: ToolContext): voi
 						fields.blocked_reason = u.blockedReason ?? `Blocked by ${ctx.actor.name}`;
 					changes.push(
 						`status ${task.status} -> ${u.status}${task.claim_id ? ` (ended ${task.claimed_by}'s claim)` : ""}`,
+					);
+				} else if (u.mergedSha !== undefined && u.status !== "done") {
+					throw new ToolError(
+						`#${task.id}: \`mergedSha\` goes with status 'done'. Nothing was changed.`,
 					);
 				} else if (u.blockedReason !== undefined && task.status === "blocked") {
 					fields.blocked_reason = u.blockedReason;
